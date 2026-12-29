@@ -720,14 +720,27 @@ static iree_status_t loom_serve_text_capture_prefix(
       continue;
     }
     // Stable semantic thresholds choose naturally retired frontiers without
-    // making cache policy depend on the physical scheduling cut.
+    // making cache policy depend on the physical scheduling cut. The optional
+    // ladder lowers the first frontier to its page-aligned minimum and spaces
+    // further captures by the stride; unset fields keep the window-based
+    // start exactly as before.
     const iree_host_size_t window =
         loom_serve_text_prefill_window(&service->scheduling);
     const iree_host_size_t input_count =
         session->request.input.origin + session->request.input.count;
-    const iree_host_size_t capture_start =
+    const iree_host_size_t block_size = service->pool.geometry.block_size;
+    iree_host_size_t capture_start =
         session->request.input.origin +
         iree_min(session->request.input.count, window);
+    if (service->prefixes.min_pages) {
+      capture_start =
+          session->request.input.origin +
+          iree_max(block_size, service->prefixes.min_pages * block_size);
+    }
+    const iree_host_size_t stride =
+        service->prefixes.stride_pages
+            ? service->prefixes.stride_pages * block_size
+            : 0;
     const iree_host_size_t extension_start =
         input_count - iree_min(input_count, window);
     bool evicted = false;
@@ -735,7 +748,7 @@ static iree_status_t loom_serve_text_capture_prefix(
     status = loom_serve_text_prefix_cache_submit(
         &service->prefixes, &session->request.chat, session->row, count,
         iree_vm_buffer_const_data(session->request.input.storage),
-        capture_start, extension_start, &session->request.prefix,
+        capture_start, stride, extension_start, &session->request.prefix,
         service->pending.prepared.prefix, &evicted, &frontier);
     service->pool.trim.pending |= evicted;
     if (iree_status_is_ok(status) && frontier.semaphores[0]) {
@@ -808,7 +821,9 @@ static iree_status_t loom_serve_text_service_initialize(
   IREE_RETURN_IF_ERROR(loom_serve_text_session_cache_initialize(
       service->cache.capacity, service->host_allocator, &service->cache));
   IREE_RETURN_IF_ERROR(loom_serve_text_prefix_cache_initialize(
-      service->prefixes.capacity, service->host_allocator, &service->prefixes));
+      service->prefixes.capacity, service->prefixes.min_pages,
+      service->prefixes.stride_pages, service->host_allocator,
+      &service->prefixes));
   IREE_RETURN_IF_ERROR(loom_serve_text_pending_queue_initialize(
       service->model, &service->lifecycle, service->pending.capacity,
       service->pending.admission.budget, service->host_allocator,
@@ -1008,7 +1023,9 @@ iree_status_t loom_serve_text_service_allocate(
       .pending = {.capacity = options->pending_capacity,
                   .admission = {.budget = options->admission_overtakes}},
       .cache = {.capacity = options->session_cache_capacity},
-      .prefixes = {.capacity = options->prefix_cache_capacity},
+      .prefixes = {.capacity = options->prefix_cache_capacity,
+                   .min_pages = options->prefix_capture_min_pages,
+                   .stride_pages = options->prefix_capture_stride_pages},
       .pool = {.geometry = loom_serve_text_model_pool_usage(model)},
       .scheduling = {
           .model_mode = model_mode,

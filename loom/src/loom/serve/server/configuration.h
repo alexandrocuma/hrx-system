@@ -63,6 +63,13 @@ typedef struct loom_serve_text_configuration_t {
   // Shared intermediate prefixes; zero disables and IREE_HOST_SIZE_MAX
   // requests automatic sizing, independently of the detached-history cache.
   iree_host_size_t prefix_cache_capacity;
+  // Optional page-aligned capture ladder for shared prefixes: the minimum
+  // whole pages past the request origin for the first capture and the page
+  // stride between further captures at natural retirements. Zero for either
+  // keeps the window-based single capture; both are inert without prefix
+  // cache capacity.
+  iree_host_size_t prefix_capture_min_pages;
+  iree_host_size_t prefix_capture_stride_pages;
   // Soft additional initial storage target for automatic counts, in bytes.
   // IREE_HOST_SIZE_MAX selects the default from the configured device budget.
   // Zero disables automatic counts without altering explicit endpoint counts.

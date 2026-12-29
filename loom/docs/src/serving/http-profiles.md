@@ -681,12 +681,20 @@ Prefix caching retains exact state at natural prefill boundaries after a
 request advances one configured prefill window beyond its restored origin. A
 smaller physical scheduling cut does not create an earlier cache boundary. A
 later boundary near the prompt's end reduces replay when a client drops
-generated reasoning or changes a later message. In a full table, a request can
+generated reasoning or changes a later message. `prefix_capture_min_pages` and
+`prefix_capture_stride_pages` optionally add page-aligned capture points: the
+first capture moves from the window start to the configured minimum whole
+cache pages past the request origin, and each later retirement that crosses
+the next stride multiple of whole pages captures another point before the
+late threshold. Omission of either field keeps the window-based first capture
+and the single late capture exactly as before. In a full table, a request can
 advance its own unchanged frontier; a restored descendant can advance while an
 earlier checkpoint on that branch remains. Frontiers borrowed by another
 request remain shared instead. This keeps useful restart points for shorter
 requests and sibling branches without pinning cache entries for active-request
-lifetimes. New branches and memory pressure can still reclaim entries. Reuse
+lifetimes. New branches and memory pressure can still reclaim entries; under
+pressure a request's deeper capture replaces its own shallower point, so a
+small `prefix_cache_capacity` retains mainly the deepest frontier. Reuse
 depends on exact token and media identity. Message labels do not select an
 entry. `cached_tokens` reports the prefix actually used.
 
@@ -704,9 +712,11 @@ reuse a checkpoint at 8,192. The first request processes all 11,805 tokens.
 Each of the other three processes 3,613.
 
 This reuse is opportunistic. Other active rows can shift the checkpoint,
-and a prompt that fits in one window has no intermediate checkpoint. If
-the producer stalls or disconnects, the queued request can use an existing
-checkpoint or replay its input. Later admissions obey `admission_overtakes`.
+and a prompt that fits in one window has no intermediate checkpoint by
+default; a configured capture ladder can instead retain its split
+retirements at page-aligned points. If the producer stalls or disconnects,
+the queued request can use an existing checkpoint or replay its input.
+Later admissions obey `admission_overtakes`.
 Time spent queued is included in `timings.queue_ms`. Setting
 `prefix_cache_capacity` to zero disables both automatic prefix capture
 and queuing for a matching prefill. As with a warm cache hit, a change

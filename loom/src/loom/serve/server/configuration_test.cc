@@ -794,6 +794,29 @@ TEST_F(ConfigurationTest, CacheOmissionAndExplicitZeroRemainDistinct) {
                      R"(,"weights":"model.irpa","cache_target_bytes":0)")));
 }
 
+TEST_F(ConfigurationTest, PrefixCaptureLadderFieldsAreOptionalTextFields) {
+  IREE_ASSERT_OK(Parse(Text()));
+  EXPECT_EQ(model_.text.prefix_capture_min_pages, 0u);
+  EXPECT_EQ(model_.text.prefix_capture_stride_pages, 0u);
+  IREE_ASSERT_OK(
+      Parse(Text(R"(,"prefix_capture_min_pages":2,"prefix_capture_stride_pages":3)")));
+  EXPECT_EQ(model_.text.prefix_capture_min_pages, 2u);
+  EXPECT_EQ(model_.text.prefix_capture_stride_pages, 3u);
+  for (const char* field :
+       {R"(,"prefix_capture_min_pages":-1)",
+        R"(,"prefix_capture_min_pages":1.5)",
+        R"(,"prefix_capture_min_pages":"auto")",
+        R"(,"prefix_capture_stride_pages":-2)",
+        R"(,"prefix_capture_stride_pages":2147483648)"}) {
+    SCOPED_TRACE(field);
+    IREE_EXPECT_STATUS_IS(IREE_STATUS_INVALID_ARGUMENT, Parse(Text(field)));
+  }
+  IREE_EXPECT_STATUS_IS(
+      IREE_STATUS_INVALID_ARGUMENT,
+      Parse(Document("sequence",
+                     R"(,"weights":"model.irpa","prefix_capture_min_pages":1)")));
+}
+
 TEST_F(ConfigurationTest, TokenCapacitiesUseSignedCoordinates) {
   for (const char* kind : {"text", "sequence"}) {
     const std::string inputs =
