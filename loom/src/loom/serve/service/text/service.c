@@ -695,6 +695,9 @@ static void loom_serve_text_begin_output(loom_serve_text_service_t* service) {
 
 // Capture at most one new frontier per retired epoch. Decode rows perform no
 // token lookup; capture adds no model traversal, prefill split or cohort hold.
+// Must be called only at a natural prefill retirement (the epoch-completion
+// path): the stride gate in loom_serve_text_prefix_cache_submit assumes
+// retirements are the only submission points.
 static iree_status_t loom_serve_text_capture_prefix(
     loom_serve_text_service_t* service) {
   if (!service->prefixes.capacity ||
@@ -729,13 +732,23 @@ static iree_status_t loom_serve_text_capture_prefix(
     const iree_host_size_t input_count =
         session->request.input.origin + session->request.input.count;
     const iree_host_size_t block_size = service->pool.geometry.block_size;
-    iree_host_size_t capture_start =
+    iree_host_size_t first_capture =
         session->request.input.origin +
         iree_min(session->request.input.count, window);
+    // The ladder's minimum replaces the window-based origin bound outright.
+    // The feature exists for siblings that diverge inside the window, so a
+    // configured min_pages may capture earlier than the window start would
+    // have; max() against the window would keep the first capture above an
+    // in-window divergence and leave the ladder inert for its headline case
+    // (StridePointsServeSiblingSharingSystemPrompt pins this).
+    // min_pages * block_size and stride_pages * block_size cannot wrap on a
+    // supported target: host size is 64-bit there, both fields are bounded
+    // to INT32_MAX and block_size to UINT32_MAX, so the products stay below
+    // 2^63. 32-bit hosts are not a supported target.
     if (service->prefixes.min_pages) {
-      capture_start =
+      first_capture =
           session->request.input.origin +
-          iree_max(block_size, service->prefixes.min_pages * block_size);
+          service->prefixes.min_pages * block_size;
     }
     const iree_host_size_t stride =
         service->prefixes.stride_pages
@@ -748,7 +761,7 @@ static iree_status_t loom_serve_text_capture_prefix(
     status = loom_serve_text_prefix_cache_submit(
         &service->prefixes, &session->request.chat, session->row, count,
         iree_vm_buffer_const_data(session->request.input.storage),
-        capture_start, stride, extension_start, &session->request.prefix,
+        first_capture, stride, extension_start, &session->request.prefix,
         service->pending.prepared.prefix, &evicted, &frontier);
     service->pool.trim.pending |= evicted;
     if (iree_status_is_ok(status) && frontier.semaphores[0]) {

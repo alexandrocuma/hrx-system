@@ -47,14 +47,14 @@ class PrefixCacheTest : public SourceTextServiceTest {
 
   template <size_t N>
   void Submit(loom_serve_text_row_t* row, const std::array<int32_t, N>& tokens,
-              iree_host_size_t count, iree_host_size_t capture_start,
+              iree_host_size_t count, iree_host_size_t first_capture,
               iree_host_size_t stride, iree_host_size_t extension_start,
               loom_serve_text_prefix_request_t* request,
               const loom_serve_text_prefix_entry_t* protected_entry,
               bool* out_submitted, bool* out_evicted) {
     loom_runtime_execution_frontier_t frontier;
     IREE_ASSERT_OK(loom_serve_text_prefix_cache_submit(
-        &cache_, &chat_, row, count, tokens.data(), capture_start, stride,
+        &cache_, &chat_, row, count, tokens.data(), first_capture, stride,
         extension_start, request, protected_entry, out_evicted, &frontier));
     *out_submitted = frontier.semaphores[0] != nullptr;
     if (*out_submitted) {

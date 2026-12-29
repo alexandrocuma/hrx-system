@@ -118,7 +118,7 @@ bool loom_serve_text_prefix_reference_unchanged(
     const loom_serve_text_prefix_reference_t* reference);
 
 // Captures a natural intermediate prefill frontier at the capture ladder's
-// effective minimum. |capture_start| is the first eligible count: the
+// effective minimum. |first_capture| is the first eligible count: the
 // window-based origin bound, or the caller's page-aligned minimum when the
 // ladder is configured. |stride| is the token quantum between further points:
 // each retirement crossing the next multiple of |stride| past this request's
@@ -142,7 +142,7 @@ bool loom_serve_text_prefix_reference_unchanged(
 iree_status_t loom_serve_text_prefix_cache_submit(
     loom_serve_text_prefix_cache_t* cache, const loom_serve_text_chat_t* chat,
     loom_serve_text_row_t* row, iree_host_size_t count, const int32_t* tokens,
-    iree_host_size_t capture_start, iree_host_size_t stride,
+    iree_host_size_t first_capture, iree_host_size_t stride,
     iree_host_size_t extension_start, loom_serve_text_prefix_request_t* request,
     const loom_serve_text_prefix_entry_t* protected_entry, bool* out_evicted,
     loom_runtime_execution_frontier_t* out_frontier);

@@ -166,13 +166,13 @@ bool loom_serve_text_prefix_cache_evict(
 iree_status_t loom_serve_text_prefix_cache_submit(
     loom_serve_text_prefix_cache_t* cache, const loom_serve_text_chat_t* chat,
     loom_serve_text_row_t* row, iree_host_size_t count, const int32_t* tokens,
-    iree_host_size_t capture_start, iree_host_size_t stride,
+    iree_host_size_t first_capture, iree_host_size_t stride,
     iree_host_size_t extension_start, loom_serve_text_prefix_request_t* request,
     const loom_serve_text_prefix_entry_t* protected_entry, bool* out_evicted,
     loom_runtime_execution_frontier_t* out_frontier) {
   *out_evicted = false;
   *out_frontier = (loom_runtime_execution_frontier_t){0};
-  if (count < capture_start) {
+  if (count < first_capture) {
     return iree_ok_status();
   }
   // A successfully captured frontier keeps the request on its capture ladder
@@ -182,10 +182,17 @@ iree_status_t loom_serve_text_prefix_cache_submit(
   bool crossed = false;
   if (request->created.entry) {
     const loom_serve_text_prefix_entry_t* captured = request->created.entry;
-    crossed =
-        stride &&
-        loom_serve_text_prefix_reference_matches(&request->created, captured) &&
-        count >= (captured->count / stride + 1) * stride;
+    if (stride &&
+        loom_serve_text_prefix_reference_matches(&request->created, captured)) {
+      // The next multiple of |stride| strictly past the last readable
+      // capture, written as a remainder subtraction so the intent is
+      // explicit and no division is involved. Token counts are bounded by
+      // the context capacity, far below any host-size wrap point, so an
+      // overflow guard could not fire on a supported target and therefore
+      // could not be tested; the bound is documented instead.
+      const iree_host_size_t remainder = captured->count % stride;
+      crossed = count >= captured->count - remainder + stride;
+    }
   }
   if (request->created.entry && count < extension_start && !crossed) {
     return iree_ok_status();
