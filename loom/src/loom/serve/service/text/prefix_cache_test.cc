@@ -71,6 +71,18 @@ class PrefixCacheTest : public SourceTextServiceTest {
   loom_serve_text_prefix_cache_t cache_ = {};
 };
 
+// The capture ladder accumulates several points per request and each point
+// holds a model checkpoint, so these cases need deeper checkpoint capacity
+// than the fixture's two-slot default.
+class LadderPrefixCacheTest : public PrefixCacheTest {
+ protected:
+  loom_serve_text_options_t ModelOptions() const override {
+    auto options = PrefixCacheTest::ModelOptions();
+    options.checkpoint_capacity = 4;
+    return options;
+  }
+};
+
 TEST_F(PrefixCacheTest,
        SemanticWindowAdvancesUnsharedFrontierAndReusesLateEndpoint) {
   InitializeCache(1);
@@ -236,7 +248,7 @@ TEST_F(PrefixCacheTest,
   EXPECT_EQ(entry->incarnation, replacement_incarnation);
 }
 
-TEST_F(PrefixCacheTest, StrideLadderAccumulatesPointsAcrossRetirements) {
+TEST_F(LadderPrefixCacheTest, StrideLadderAccumulatesPointsAcrossRetirements) {
   InitializeCache(3);
   const std::array<int32_t, 14> tokens = {0, 1, 2, 0, 1, 2, 0,
                                           1, 2, 0, 1, 2, 0, 1};
@@ -270,7 +282,7 @@ TEST_F(PrefixCacheTest, StrideLadderAccumulatesPointsAcrossRetirements) {
   EXPECT_EQ(cache_.entries[2].count, 12u);
 }
 
-TEST_F(PrefixCacheTest, LadderPointsResolveDeepestMatchingPrefix) {
+TEST_F(LadderPrefixCacheTest, LadderPointsResolveDeepestMatchingPrefix) {
   InitializeCache(4);
   const std::array<int32_t, 14> tokens = {0, 1, 2, 0, 1, 2, 0,
                                           1, 2, 0, 1, 2, 0, 1};

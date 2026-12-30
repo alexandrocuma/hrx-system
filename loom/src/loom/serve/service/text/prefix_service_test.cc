@@ -59,6 +59,14 @@ class LadderPrefixServiceTest : public PrefixServiceTest {
     options.prefix_capture_stride_pages = 1;
     return options;
   }
+  // Each prefix entry holds a model checkpoint and service allocation
+  // rejects a prefix cache larger than the checkpoint pool, so the three
+  // entries below need deeper checkpoint capacity than the two-slot default.
+  loom_serve_text_options_t ModelOptions() const override {
+    auto options = PrefixServiceTest::ModelOptions();
+    options.checkpoint_capacity = 4;
+    return options;
+  }
 };
 
 class SingleLadderPrefixServiceTest : public PrefixServiceTest {
