@@ -53,6 +53,13 @@ typedef struct loom_serve_text_service_options_t {
   // Exact intermediate token prefixes shared across sessions; zero disables.
   // Native endpoints are reserved separately from idle histories/explicit pins.
   iree_host_size_t prefix_cache_capacity;
+  // Page-aligned capture ladder for shared prefixes, in whole model cache
+  // pages. Zero |prefix_capture_min_pages| keeps the window-based first
+  // capture; zero |prefix_capture_stride_pages| keeps the single late
+  // threshold capture. Both configure optional further capture points at
+  // natural retirements and are inert without prefix cache capacity.
+  iree_host_size_t prefix_capture_min_pages;
+  iree_host_size_t prefix_capture_stride_pages;
   // Soft target for one contended scheduling turn in nanoseconds. Zero keeps
   // exact wide scheduling. An indivisible turn may exceed this target.
   iree_duration_t scheduling_quantum;

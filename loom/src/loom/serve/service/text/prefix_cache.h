@@ -45,6 +45,12 @@ typedef struct loom_serve_text_prefix_cache_t {
   iree_host_size_t count;
   // Last nonzero cache event identity, shared by incarnation and LRU recency.
   uint64_t serial;
+  // Capture ladder bounds in whole model cache pages. Zero for either leaves
+  // the window-based first capture and the single late-threshold capture that
+  // earlier behavior describes. The service converts these page counts to
+  // positions with the pool geometry before submitting.
+  iree_host_size_t min_pages;
+  iree_host_size_t stride_pages;
 } loom_serve_text_prefix_cache_t;
 
 // Unowned endpoint identity retained by an active request. Cache records have
@@ -66,13 +72,19 @@ typedef struct loom_serve_text_prefix_request_t {
   // Exact endpoint restored when this request was admitted, if any.
   loom_serve_text_prefix_reference_t restored;
   // Most recent endpoint captured by this request, if still recognizable.
+  // Captures advance monotonically, so this also tracks the deepest captured
+  // point: its readable count is the capture ladder's position for further
+  // points, while its loss falls back to the late threshold.
   loom_serve_text_prefix_reference_t created;
 } loom_serve_text_prefix_request_t;
 
 // Allocates host records only. Native checkpoint capacity is reserved by the
 // model configuration. Partial initialization supports reset/deinitialize.
+// The |min_pages| and |stride_pages| capture ladder bounds select page-aligned
+// intermediate captures; zero for either keeps the window-based single capture.
 iree_status_t loom_serve_text_prefix_cache_initialize(
-    iree_host_size_t capacity, iree_allocator_t host_allocator,
+    iree_host_size_t capacity, iree_host_size_t min_pages,
+    iree_host_size_t stride_pages, iree_allocator_t host_allocator,
     loom_serve_text_prefix_cache_t* out_cache);
 
 // Releases normal completed owners. Failed readiness leaves native handles to
@@ -105,10 +117,16 @@ void loom_serve_text_prefix_request_initialize(
 bool loom_serve_text_prefix_reference_unchanged(
     const loom_serve_text_prefix_reference_t* reference);
 
-// Captures a natural intermediate prefill frontier after count reaches the
-// stable semantic capture_start. A matching ancestor may extend once count
-// reaches extension_start, unless that ancestor already reaches it. Both
-// thresholds are independent of the physical epoch that happened to retire.
+// Captures a natural intermediate prefill frontier at the capture ladder's
+// effective minimum. |first_capture| is the first eligible count: the
+// window-based origin bound, or the caller's page-aligned minimum when the
+// ladder is configured. |stride| is the token quantum between further points:
+// each retirement crossing the next multiple of |stride| past this request's
+// last readable capture submits another frontier, until the late threshold. A
+// zero stride keeps the single late capture: a matching ancestor may extend
+// once count reaches extension_start, unless that ancestor already reaches
+// it. All thresholds are independent of the physical epoch that happened to
+// retire.
 //
 // A full table may advance the exact unchanged frontier created or restored by
 // this request; a restored descendant also requires an earlier matching
@@ -124,8 +142,8 @@ bool loom_serve_text_prefix_reference_unchanged(
 iree_status_t loom_serve_text_prefix_cache_submit(
     loom_serve_text_prefix_cache_t* cache, const loom_serve_text_chat_t* chat,
     loom_serve_text_row_t* row, iree_host_size_t count, const int32_t* tokens,
-    iree_host_size_t capture_start, iree_host_size_t extension_start,
-    loom_serve_text_prefix_request_t* request,
+    iree_host_size_t first_capture, iree_host_size_t stride,
+    iree_host_size_t extension_start, loom_serve_text_prefix_request_t* request,
     const loom_serve_text_prefix_entry_t* protected_entry, bool* out_evicted,
     loom_runtime_execution_frontier_t* out_frontier);
 

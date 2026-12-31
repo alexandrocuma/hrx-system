@@ -27,7 +27,7 @@ class PrefixCacheTest : public SourceTextServiceTest {
 
   void InitializeCache(iree_host_size_t capacity) {
     IREE_ASSERT_OK(loom_serve_text_prefix_cache_initialize(
-        capacity, host_allocator_, &cache_));
+        capacity, 0, 0, host_allocator_, &cache_));
   }
 
   void PrepareRow(iree_host_size_t index, loom_serve_text_row_t** out_row) {
@@ -47,14 +47,14 @@ class PrefixCacheTest : public SourceTextServiceTest {
 
   template <size_t N>
   void Submit(loom_serve_text_row_t* row, const std::array<int32_t, N>& tokens,
-              iree_host_size_t count, iree_host_size_t capture_start,
-              iree_host_size_t extension_start,
+              iree_host_size_t count, iree_host_size_t first_capture,
+              iree_host_size_t stride, iree_host_size_t extension_start,
               loom_serve_text_prefix_request_t* request,
               const loom_serve_text_prefix_entry_t* protected_entry,
               bool* out_submitted, bool* out_evicted) {
     loom_runtime_execution_frontier_t frontier;
     IREE_ASSERT_OK(loom_serve_text_prefix_cache_submit(
-        &cache_, &chat_, row, count, tokens.data(), capture_start,
+        &cache_, &chat_, row, count, tokens.data(), first_capture, stride,
         extension_start, request, protected_entry, out_evicted, &frontier));
     *out_submitted = frontier.semaphores[0] != nullptr;
     if (*out_submitted) {
@@ -71,6 +71,18 @@ class PrefixCacheTest : public SourceTextServiceTest {
   loom_serve_text_prefix_cache_t cache_ = {};
 };
 
+// The capture ladder accumulates several points per request and each point
+// holds a model checkpoint, so these cases need deeper checkpoint capacity
+// than the fixture's two-slot default.
+class LadderPrefixCacheTest : public PrefixCacheTest {
+ protected:
+  loom_serve_text_options_t ModelOptions() const override {
+    auto options = PrefixCacheTest::ModelOptions();
+    options.checkpoint_capacity = 4;
+    return options;
+  }
+};
+
 TEST_F(PrefixCacheTest,
        SemanticWindowAdvancesUnsharedFrontierAndReusesLateEndpoint) {
   InitializeCache(1);
@@ -83,26 +95,26 @@ TEST_F(PrefixCacheTest,
   bool submitted = false, evicted = false;
 
   Append(row, tokens, 0, 2);
-  Submit(row, tokens, 2, 4, 10, &request, nullptr, &submitted, &evicted);
+  Submit(row, tokens, 2, 4, 0, 10, &request, nullptr, &submitted, &evicted);
   EXPECT_FALSE(submitted);
   EXPECT_EQ(cache_.count, 0u);
 
   // The checkpoint is the first natural boundary crossing the semantic
   // threshold, not an extra model traversal at exactly four tokens.
   Append(row, tokens, 2, 3);
-  Submit(row, tokens, 5, 4, 10, &request, nullptr, &submitted, &evicted);
+  Submit(row, tokens, 5, 4, 0, 10, &request, nullptr, &submitted, &evicted);
   ASSERT_TRUE(submitted);
   ASSERT_EQ(cache_.count, 1u);
   EXPECT_EQ(cache_.entries[0].count, 5u);
   const uint64_t first_incarnation = cache_.entries[0].incarnation;
 
   Append(row, tokens, 5, 3);
-  Submit(row, tokens, 8, 4, 10, &request, nullptr, &submitted, &evicted);
+  Submit(row, tokens, 8, 4, 0, 10, &request, nullptr, &submitted, &evicted);
   EXPECT_FALSE(submitted);
   EXPECT_EQ(cache_.entries[0].count, 5u);
 
   Append(row, tokens, 8, 4);
-  Submit(row, tokens, 12, 4, 10, &request, nullptr, &submitted, &evicted);
+  Submit(row, tokens, 12, 4, 0, 10, &request, nullptr, &submitted, &evicted);
   ASSERT_TRUE(submitted);
   EXPECT_TRUE(evicted);
   EXPECT_EQ(cache_.entries[0].count, 12u);
@@ -142,7 +154,7 @@ TEST_F(PrefixCacheTest, SharedOrProtectedRequestFrontierCannotAdvance) {
     loom_serve_text_prefix_request_initialize(nullptr, &request);
     bool submitted = false, evicted = false;
     Append(row, tokens, 0, 5);
-    Submit(row, tokens, 5, 4, 10, &request, nullptr, &submitted, &evicted);
+    Submit(row, tokens, 5, 4, 0, 10, &request, nullptr, &submitted, &evicted);
     ASSERT_TRUE(submitted);
     loom_serve_text_prefix_entry_t* entry = &cache_.entries[0];
     const uint64_t incarnation = entry->incarnation;
@@ -150,7 +162,7 @@ TEST_F(PrefixCacheTest, SharedOrProtectedRequestFrontierCannotAdvance) {
       loom_serve_text_prefix_cache_touch(&cache_, entry);
     }
     Append(row, tokens, 5, 7);
-    Submit(row, tokens, 12, 4, 10, &request, shared ? nullptr : entry,
+    Submit(row, tokens, 12, 4, 0, 10, &request, shared ? nullptr : entry,
            &submitted, &evicted);
     EXPECT_FALSE(submitted);
     EXPECT_FALSE(evicted);
@@ -172,17 +184,17 @@ TEST_F(PrefixCacheTest, EvictedRequestFrontierWaitsForLateThreshold) {
   loom_serve_text_prefix_request_initialize(nullptr, &request);
   bool submitted = false, evicted = false;
   Append(row, tokens, 0, 5);
-  Submit(row, tokens, 5, 4, 10, &request, nullptr, &submitted, &evicted);
+  Submit(row, tokens, 5, 4, 0, 10, &request, nullptr, &submitted, &evicted);
   ASSERT_TRUE(submitted);
 
   loom_serve_text_prefix_cache_release(&cache_, &cache_.entries[0]);
   Append(row, tokens, 5, 3);
-  Submit(row, tokens, 8, 4, 10, &request, nullptr, &submitted, &evicted);
+  Submit(row, tokens, 8, 4, 0, 10, &request, nullptr, &submitted, &evicted);
   EXPECT_FALSE(submitted);
   EXPECT_EQ(cache_.count, 0u);
 
   Append(row, tokens, 8, 4);
-  Submit(row, tokens, 12, 4, 10, &request, nullptr, &submitted, &evicted);
+  Submit(row, tokens, 12, 4, 0, 10, &request, nullptr, &submitted, &evicted);
   EXPECT_TRUE(submitted);
   EXPECT_EQ(cache_.entries[0].count, 12u);
 }
@@ -197,7 +209,7 @@ TEST_F(PrefixCacheTest,
   loom_serve_text_prefix_request_initialize(nullptr, &producer_request);
   bool submitted = false, evicted = false;
   Append(producer, tokens, 0, 5);
-  Submit(producer, tokens, 5, 4, 10, &producer_request, nullptr, &submitted,
+  Submit(producer, tokens, 5, 4, 0, 10, &producer_request, nullptr, &submitted,
          &evicted);
   ASSERT_TRUE(submitted);
   loom_serve_text_prefix_entry_t* entry = &cache_.entries[0];
@@ -221,19 +233,154 @@ TEST_F(PrefixCacheTest,
   loom_serve_text_prefix_request_t replacement_request;
   loom_serve_text_prefix_request_initialize(nullptr, &replacement_request);
   Append(replacement, tokens, 0, 5);
-  Submit(replacement, tokens, 5, 4, 10, &replacement_request, nullptr,
+  Submit(replacement, tokens, 5, 4, 0, 10, &replacement_request, nullptr,
          &submitted, &evicted);
   ASSERT_TRUE(submitted);
   ASSERT_NE(entry->incarnation, restored_incarnation);
   const uint64_t replacement_incarnation = entry->incarnation;
 
   Append(restored, tokens, 5, 7);
-  Submit(restored, tokens, 12, 9, 10, &restored_request, nullptr, &submitted,
+  Submit(restored, tokens, 12, 9, 0, 10, &restored_request, nullptr, &submitted,
          &evicted);
   EXPECT_FALSE(submitted);
   EXPECT_FALSE(evicted);
   EXPECT_EQ(entry->count, 5u);
   EXPECT_EQ(entry->incarnation, replacement_incarnation);
+}
+
+TEST_F(LadderPrefixCacheTest, StrideLadderAccumulatesPointsAcrossRetirements) {
+  InitializeCache(3);
+  const std::array<int32_t, 14> tokens = {0, 1, 2, 0, 1, 2, 0,
+                                          1, 2, 0, 1, 2, 0, 1};
+  loom_serve_text_row_t* row = nullptr;
+  ASSERT_NO_FATAL_FAILURE(PrepareRow(0, &row));
+  loom_serve_text_prefix_request_t request;
+  loom_serve_text_prefix_request_initialize(nullptr, &request);
+  bool submitted = false, evicted = false;
+
+  Append(row, tokens, 0, 4);
+  Submit(row, tokens, 4, 4, 4, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  EXPECT_EQ(cache_.count, 1u);
+  EXPECT_EQ(cache_.entries[0].count, 4u);
+
+  // The first stride point past the initial capture takes a spare record
+  // even before the late threshold.
+  Append(row, tokens, 4, 4);
+  Submit(row, tokens, 8, 4, 4, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  EXPECT_FALSE(evicted);
+  ASSERT_EQ(cache_.count, 2u);
+  EXPECT_EQ(cache_.entries[1].count, 8u);
+
+  // Past the late threshold the ladder keeps its own records.
+  Append(row, tokens, 8, 4);
+  Submit(row, tokens, 12, 4, 4, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  EXPECT_FALSE(evicted);
+  ASSERT_EQ(cache_.count, 3u);
+  EXPECT_EQ(cache_.entries[2].count, 12u);
+}
+
+TEST_F(LadderPrefixCacheTest, LadderPointsResolveDeepestMatchingPrefix) {
+  InitializeCache(4);
+  const std::array<int32_t, 14> tokens = {0, 1, 2, 0, 1, 2, 0,
+                                          1, 2, 0, 1, 2, 0, 1};
+  loom_serve_text_row_t* row = nullptr;
+  ASSERT_NO_FATAL_FAILURE(PrepareRow(0, &row));
+  loom_serve_text_prefix_request_t request;
+  loom_serve_text_prefix_request_initialize(nullptr, &request);
+  bool submitted = false, evicted = false;
+  Append(row, tokens, 0, 4);
+  Submit(row, tokens, 4, 4, 4, 16, &request, nullptr, &submitted, &evicted);
+  Append(row, tokens, 4, 4);
+  Submit(row, tokens, 8, 4, 4, 16, &request, nullptr, &submitted, &evicted);
+  Append(row, tokens, 8, 4);
+  Submit(row, tokens, 12, 4, 4, 16, &request, nullptr, &submitted, &evicted);
+  ASSERT_EQ(cache_.count, 3u);
+
+  // Lookup is unchanged: the longest exact strict prefix wins.
+  auto shared = tokens;
+  shared[12] = 2;
+  loom_serve_text_prefix_entry_t* selected = loom_serve_text_prefix_cache_find(
+      &cache_, &chat_, shared.size(), shared.data());
+  ASSERT_NE(selected, nullptr);
+  EXPECT_EQ(selected->count, 12u);
+
+  // A request diverging at eight stops at the deepest point it still
+  // matches, not the deeper records that cross the divergence.
+  auto shorter = tokens;
+  shorter[8] = 2;
+  selected =
+      loom_serve_text_prefix_cache_find(&cache_, &chat_, 10, shorter.data());
+  ASSERT_NE(selected, nullptr);
+  EXPECT_EQ(selected->count, 8u);
+
+  selected =
+      loom_serve_text_prefix_cache_find(&cache_, &chat_, 5, shorter.data());
+  ASSERT_NE(selected, nullptr);
+  EXPECT_EQ(selected->count, 4u);
+}
+
+TEST_F(PrefixCacheTest, LadderPressureReplacesShallowPointsWithDeeper) {
+  InitializeCache(1);
+  const std::array<int32_t, 14> tokens = {0, 1, 2, 0, 1, 2, 0,
+                                          1, 2, 0, 1, 2, 0, 1};
+  loom_serve_text_row_t* row = nullptr;
+  ASSERT_NO_FATAL_FAILURE(PrepareRow(0, &row));
+  loom_serve_text_prefix_request_t request;
+  loom_serve_text_prefix_request_initialize(nullptr, &request);
+  bool submitted = false, evicted = false;
+  Append(row, tokens, 0, 4);
+  Submit(row, tokens, 4, 4, 4, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  const uint64_t shallow_incarnation = cache_.entries[0].incarnation;
+
+  // A full table keeps only the deepest point: the shallow record is
+  // replaced by the request's own advanced frontier.
+  Append(row, tokens, 4, 4);
+  Submit(row, tokens, 8, 4, 4, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  EXPECT_TRUE(evicted);
+  EXPECT_EQ(cache_.count, 1u);
+  EXPECT_EQ(cache_.entries[0].count, 8u);
+  EXPECT_NE(cache_.entries[0].incarnation, shallow_incarnation);
+
+  Append(row, tokens, 8, 4);
+  Submit(row, tokens, 12, 4, 4, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  EXPECT_TRUE(evicted);
+  EXPECT_EQ(cache_.count, 1u);
+  EXPECT_EQ(cache_.entries[0].count, 12u);
+}
+
+TEST_F(PrefixCacheTest, UnsetStrideKeepsTheWindowGateIdentity) {
+  InitializeCache(2);
+  const std::array<int32_t, 12> tokens = {0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2};
+  loom_serve_text_row_t* row = nullptr;
+  ASSERT_NO_FATAL_FAILURE(PrepareRow(0, &row));
+  loom_serve_text_prefix_request_t request;
+  loom_serve_text_prefix_request_initialize(nullptr, &request);
+  bool submitted = false, evicted = false;
+  Append(row, tokens, 0, 4);
+  Submit(row, tokens, 4, 4, 0, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  const uint64_t first_incarnation = cache_.entries[0].incarnation;
+
+  // With the stride unset, no intermediate point is captured before the
+  // late threshold even though a spare record could hold one.
+  Append(row, tokens, 4, 4);
+  Submit(row, tokens, 8, 4, 0, 10, &request, nullptr, &submitted, &evicted);
+  EXPECT_FALSE(submitted);
+  EXPECT_EQ(cache_.count, 1u);
+  EXPECT_EQ(cache_.entries[0].count, 4u);
+  EXPECT_EQ(cache_.entries[0].incarnation, first_incarnation);
+
+  Append(row, tokens, 8, 4);
+  Submit(row, tokens, 12, 4, 0, 10, &request, nullptr, &submitted, &evicted);
+  ASSERT_TRUE(submitted);
+  EXPECT_EQ(cache_.count, 2u);
+  EXPECT_EQ(cache_.entries[1].count, 12u);
 }
 
 }  // namespace

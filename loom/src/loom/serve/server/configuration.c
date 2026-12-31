@@ -280,6 +280,8 @@ typedef enum loom_serve_model_definition_field_e {
   DEFINITION_SESSION_CACHE_CAPACITY,
   DEFINITION_ADMISSION_OVERTAKES,
   DEFINITION_PREFIX_CACHE_CAPACITY,
+  DEFINITION_PREFIX_CAPTURE_MIN_PAGES,
+  DEFINITION_PREFIX_CAPTURE_STRIDE_PAGES,
   DEFINITION_CACHE_TARGET_BYTES,
   DEFINITION_COMMAND_QUANTUM,
   DEFINITION_VARIANT_CAPACITY,
@@ -299,6 +301,9 @@ static iree_status_t loom_serve_model_configuration_text(
       .prefill_capacity = 512,
       .session_cache_capacity = encodes ? 0 : LOOM_SERVE_TEXT_CACHE_AUTOMATIC,
       .prefix_cache_capacity = encodes ? 0 : LOOM_SERVE_TEXT_CACHE_AUTOMATIC,
+      // Unset ladder bounds keep the window-based single capture exactly.
+      .prefix_capture_min_pages = 0,
+      .prefix_capture_stride_pages = 0,
       .cache_target_bytes = IREE_HOST_SIZE_MAX,
       .max_tokens = encodes ? 0 : 512,
       .continuation_epochs = 1};
@@ -336,6 +341,12 @@ static iree_status_t loom_serve_model_configuration_text(
   IREE_RETURN_IF_ERROR(loom_serve_model_configuration_size(
       &fields[DEFINITION_PREFIX_CACHE_CAPACITY], 0, INT32_MAX,
       &text->prefix_cache_capacity));
+  IREE_RETURN_IF_ERROR(loom_serve_model_configuration_size(
+      &fields[DEFINITION_PREFIX_CAPTURE_MIN_PAGES], 0, INT32_MAX,
+      &text->prefix_capture_min_pages));
+  IREE_RETURN_IF_ERROR(loom_serve_model_configuration_size(
+      &fields[DEFINITION_PREFIX_CAPTURE_STRIDE_PAGES], 0, INT32_MAX,
+      &text->prefix_capture_stride_pages));
   IREE_RETURN_IF_ERROR(loom_serve_model_configuration_size(
       &fields[DEFINITION_CACHE_TARGET_BYTES], 0, IREE_HOST_SIZE_MAX - 1,
       &text->cache_target_bytes));
@@ -483,6 +494,12 @@ static iree_status_t loom_serve_model_configuration_definition_parse(
                                             IREE_JSON_VALUE_TYPE_NUMBER,
                                             .kinds =
                                                 (1u << LOOM_SERVICE_KIND_TEXT)},
+      [DEFINITION_PREFIX_CAPTURE_MIN_PAGES] =
+          {"prefix_capture_min_pages", IREE_JSON_VALUE_TYPE_NUMBER,
+           .kinds = (1u << LOOM_SERVICE_KIND_TEXT)},
+      [DEFINITION_PREFIX_CAPTURE_STRIDE_PAGES] =
+          {"prefix_capture_stride_pages", IREE_JSON_VALUE_TYPE_NUMBER,
+           .kinds = (1u << LOOM_SERVICE_KIND_TEXT)},
       [DEFINITION_CACHE_TARGET_BYTES] = {"cache_target_bytes",
                                          IREE_JSON_VALUE_TYPE_NUMBER,
                                          .kinds =

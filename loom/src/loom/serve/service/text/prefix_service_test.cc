@@ -48,6 +48,38 @@ class SinglePrefixServiceTest : public PrefixServiceTest {
   }
 };
 
+// The optional capture ladder: page-aligned minimum and stride over the
+// fixture's four-token cache page.
+class LadderPrefixServiceTest : public PrefixServiceTest {
+ protected:
+  loom_serve_text_service_options_t ServiceOptions() const override {
+    auto options = PrefixServiceTest::ServiceOptions();
+    options.prefix_cache_capacity = 3;
+    options.prefix_capture_min_pages = 1;
+    options.prefix_capture_stride_pages = 1;
+    return options;
+  }
+  // Each prefix entry holds a model checkpoint and service allocation
+  // rejects a prefix cache larger than the checkpoint pool, so the three
+  // entries below need deeper checkpoint capacity than the two-slot default.
+  loom_serve_text_options_t ModelOptions() const override {
+    auto options = PrefixServiceTest::ModelOptions();
+    options.checkpoint_capacity = 4;
+    return options;
+  }
+};
+
+class SingleLadderPrefixServiceTest : public PrefixServiceTest {
+ protected:
+  loom_serve_text_service_options_t ServiceOptions() const override {
+    auto options = PrefixServiceTest::ServiceOptions();
+    options.prefix_cache_capacity = 1;
+    options.prefix_capture_min_pages = 1;
+    options.prefix_capture_stride_pages = 1;
+    return options;
+  }
+};
+
 class PrefixCaptureRetirementTest
     : public PrefixServiceTest,
       public ::testing::WithParamInterface<iree_host_size_t> {};
@@ -324,6 +356,47 @@ TEST_F(PrefixServiceTest, SpareEndpointRetainsSharedAndLateFrontiers) {
   const std::string long_branch = "abxabbxaxabbxx";
   ExpectResponse(Read(Send(Request(Message("user", long_branch), 2))),
                  long_branch, 2, 12);
+}
+
+// Two conversations share their first ten tokens before diverging, standing
+// in for sibling chats sharing a system prompt. The fixture's four-token
+// page and chunk make the window the smallest usable stride, so these cases
+// exercise points beyond the window start rather than below it.
+TEST_F(LadderPrefixServiceTest, StridePointsServeSiblingSharingSystemPrompt) {
+  Start(4);
+  const std::string producer = "abxabbxaxabbaxbbxa";
+  const std::string sibling = "abxabbxaxaaxbbbbbbbb";
+  ExpectResponse(Read(Send(Request(Message("user", producer), 2))), producer, 2,
+                 0);
+  // The producer's ladder keeps the eight-token point, so the sibling
+  // restores a stride checkpoint instead of only the window start.
+  ExpectResponse(Read(Send(Request(Message("user", sibling), 2))), sibling, 2,
+                 8);
+}
+
+TEST_F(PrefixServiceTest, UnsetLadderFieldsKeepTheWindowStartCapture) {
+  Start(4);
+  const std::string producer = "abxabbxaxabbaxbbxa";
+  const std::string sibling = "abxabbxaxaaxbbbbbbbb";
+  ExpectResponse(Read(Send(Request(Message("user", producer), 2))), producer, 2,
+                 0);
+  // Without the ladder fields only the window-start frontier exists, so the
+  // sibling restores four tokens rather than an eight-token stride point.
+  ExpectResponse(Read(Send(Request(Message("user", sibling), 2))), sibling, 2,
+                 4);
+}
+
+TEST_F(SingleLadderPrefixServiceTest, LadderPressureKeepsOnlyDeepestPoint) {
+  Start(4);
+  const std::string producer = "abxabbxaxabbaxbbxa";
+  const std::string sibling = "abxabbxaxaaxbbbbbbbb";
+  ExpectResponse(Read(Send(Request(Message("user", producer), 2))), producer, 2,
+                 0);
+  // The single record accumulates only the deepest frontier; the sibling's
+  // shared prefix has no surviving point to restore. Shallow eviction under
+  // pressure is accepted ladder behavior.
+  ExpectResponse(Read(Send(Request(Message("user", sibling), 2))), sibling, 2,
+                 0);
 }
 
 TEST_F(PrefixServiceTest,

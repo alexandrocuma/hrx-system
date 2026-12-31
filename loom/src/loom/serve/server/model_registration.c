@@ -807,6 +807,8 @@ static iree_status_t loom_serve_text_registration_prepare(
         .pending_capacity = configuration->pending_requests,
         .session_cache_capacity = cache.session_capacity,
         .prefix_cache_capacity = cache.prefix_capacity,
+        .prefix_capture_min_pages = text->prefix_capture_min_pages,
+        .prefix_capture_stride_pages = text->prefix_capture_stride_pages,
         .admission_overtakes = text->admission_overtakes,
         .scheduling_quantum = configuration->scheduling_quantum,
         .heartbeat_interval = registration->options->heartbeat_interval,

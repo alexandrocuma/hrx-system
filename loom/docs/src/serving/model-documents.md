@@ -365,6 +365,8 @@ Native serving fields are:
 | `checkpoint_capacity` | `0` | Explicit pinned endpoint slots, independent of execution rows. |
 | `session_cache_capacity` | automatic | Evictable idle histories beyond resident rows. An explicit count is exact; zero disables this cache. Nonzero counts also reserve one admission-exchange endpoint. |
 | `prefix_cache_capacity` | automatic | Evictable exact intermediate-prefix endpoints. An explicit count is exact; zero disables capture. |
+| `prefix_capture_min_pages` | `0` | Optional page-aligned capture ladder: minimum whole cache pages past the request origin for the first shared-prefix capture. Zero keeps the window-based first capture. |
+| `prefix_capture_stride_pages` | `0` | Page stride between further shared-prefix captures at natural retirements. Zero keeps the single late-threshold capture. |
 | `cache_target_bytes` | automatic | Soft sizing target for additional initial cache storage. Omission uses 2 GiB, reduced to 1/16 of a configured shared physical-memory budget. Zero disables automatic counts without changing explicit counts. |
 | `admission_overtakes` | `rows` | Successful fitting admissions allowed to pass a blocked oldest request; zero selects FIFO. |
 | `max_tokens` | `512` | Default request output limit, fitting a positive signed 32-bit count. Prompt and output together must fit the configured context. |
@@ -469,6 +471,10 @@ priority, and fits detached histories into the remaining sizing target. The
 automatic detached directory follows the byte target, not the number of
 resident KV pages. Counts are independent of `rows` and
 `max_sessions`: evicting a saved history does not limit active concurrency.
+`prefix_capture_min_pages` and `prefix_capture_stride_pages` shape where
+those automatic prefixes are captured: page-aligned points past the request
+origin instead of only the prefill-window frontier. They never change the
+selected endpoint counts.
 The selected declaration alone proceeds to device JIT and parameter loading.
 
 `cache_target_bytes` estimates additional source-declared state extents and
@@ -490,6 +496,7 @@ Setting both cache capacities to zero disables automatic capture and detached
 history retention. Existing idle resident rows can still serve exact
 continuations without extra endpoint storage. Manual `checkpoint_capacity`
 remains a separate explicit reservation.
+The capture-ladder fields are inert while prefix cache capacity is zero.
 
 The `text_memory` heartbeat record reports resolved `session_cache.capacity`
 and `prefix_cache.capacity`, `cache_target_bytes`, and the selected cold
